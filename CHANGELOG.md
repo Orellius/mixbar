@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.4 (2026-12-19)
+
+### Changed
+- Relicensed MixBar under GNU AGPL-3.0 (`AGPL-3.0-only`) to protect the CoreAudio Process Tap and feedforward limiter architecture from closed-source repackaging.
+- Added prebuilt `MixBar-v1.2.4.zip` release artifact and Homebrew Cask (`brew install --cask orellius/tap/mixbar`).
+- Added install guide and factual comparison table to `README.md`.
+
 ## 1.2.3 (2026-12-19)
 
 ### Fixed

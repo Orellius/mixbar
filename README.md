@@ -2,6 +2,29 @@
 
 MixBar is a macOS menu-bar volume mixer built on CoreAudio Process Taps. It installs no virtual audio driver or kernel extension and adds zero audio-path overhead when every app sits at 100%.
 
+## Install
+
+**Homebrew (recommended):**
+
+```sh
+brew install --cask orellius/tap/mixbar
+```
+
+**Direct download:** grab `MixBar-v1.2.4.zip` from [GitHub Releases](https://github.com/Orellius/mixbar/releases/latest), unzip, and drag `MixBar.app` into `/Applications`.
+
+> First launch note: ad-hoc signed builds may require right-click -> Open (or `xattr -cr /Applications/MixBar.app`). Grant **System Audio Recording** when prompted so CoreAudio can tap per-app streams.
+
+## Comparison
+
+| Feature | MixBar | SoundSource | Background Music |
+| --- | --- | --- | --- |
+| Price & license | Free (`AGPL-3.0`) | Paid commercial | Free (`GPL-2.0`) |
+| Audio engine | CoreAudio Process Taps (`macOS 15+`) | Virtual driver / ACE / ARK | Virtual audio driver |
+| Overhead at 100% / 0% bass | Zero taps created | Always routed | Always routed |
+| Bass boost & limiter | 95 Hz RBJ biquad + arXiv feedforward limiter (`< 2%` THD) | 10-band EQ / effects | None |
+| Per-app output routing | Yes (private aggregate devices) | Yes | No |
+| Automation / IPC | Local UNIX JSON socket + `mixbar://open` | Shortcuts / AppleScript | Limited |
+
 ## Requirements
 
 - macOS 15.0 or later
@@ -71,4 +94,4 @@ MixBar listens on `~/Library/Application Support/com.orellius.mixbar/control.soc
 
 ## License
 
-[MIT](LICENSE)
+[AGPL-3.0](LICENSE)
