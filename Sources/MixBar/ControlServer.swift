@@ -159,6 +159,12 @@ final class ControlServer {
         case .setMainMute(let muted):
             model.setMainMuted(muted)
             replyOK()
+        case .setBassBoost(let level):
+            guard model.currentOutputUID != nil else {
+                return replyFail("no output device")
+            }
+            model.setBassBoost(level)
+            replyOK()
         case .setBoost(let enabled):
             model.setBoostEnabled(enabled)
             replyOK()

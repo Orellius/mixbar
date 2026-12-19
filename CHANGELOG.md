@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 - 2026-12-19
+
+- Added per-device **Bass Boost** (`0%...100%`, `0 dB` to `+12 dB` RBJ low-shelf biquad EQ at `95 Hz`, saved per output UID).
+- Added self-excluding global remainder tap (`CATapDescription(stereoGlobalTapButExcludeProcesses:)`) when Bass Boost is above `0%`, with zero overhead and zero tap at `0%`.
+- Added `setBassBoost` command and `bassBoost` snapshot field to the control socket protocol.
+- Added `BassFilterTests` verifying bypass exactness, frequency response, sweep stability, soft-limit safety, and per-device store persistence.
+
 ## 1.0.0 - 2026-12-19
 
 - Initial clean-room release of MixBar:

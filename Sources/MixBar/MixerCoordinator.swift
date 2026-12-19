@@ -12,6 +12,7 @@ final class MixerCoordinator: ObservableObject {
     @Published private(set) var currentOutputUID: String?
     @Published private(set) var mainVolume: Float?
     @Published private(set) var mainMuted = false
+    @Published private(set) var bassBoost: Float = 0
     @Published private(set) var rows: [AppMixerRow] = []
     @Published private(set) var icons: [String: NSImage] = [:]
     @Published private(set) var permissionStatus: PermissionStatus = .unknown
@@ -19,6 +20,7 @@ final class MixerCoordinator: ObservableObject {
 
     private let store = LevelStore()
     private let engine = TapEngine()
+    private var lastNonZeroBass: Float = 0.5
     private var lastPlaying: [String: Date] = [:]
     private var popoverOpen = false
     private var externalWatchers = 0
@@ -107,6 +109,11 @@ final class MixerCoordinator: ObservableObject {
             currentOutput = device
             currentOutputUID = DeviceController.uid(of: device)
             attachDeviceListeners(for: device)
+        }
+        let nextBass = currentOutputUID.map { store.bassBoost(for: $0) } ?? 0
+        if nextBass != bassBoost {
+            bassBoost = nextBass
+            if nextBass > 0.001 { lastNonZeroBass = nextBass }
         }
         let nextOutputs = DeviceController.outputs()
         if nextOutputs != outputs {
@@ -259,7 +266,7 @@ final class MixerCoordinator: ObservableObject {
         let activeTaps = engine.currentSpecs.count
         // Probe matches DSPMixer's raw pre-gain signal detection, including muted tapped apps.
         let anyPlaying = rows.contains { row in
-            row.needsTap && row.app.isPlaying
+            (row.needsTap || bassBoost > 0.001) && row.app.isPlaying
         }
         let nowUptime = ProcessInfo.processInfo.systemUptime
         if anyPlaying && !engine.sessionSawAudio {
@@ -314,6 +321,47 @@ final class MixerCoordinator: ObservableObject {
 
     func toggleMainMute() {
         setMainMuted(!mainMuted)
+    }
+
+    func setBassBoost(_ value: Float) {
+        guard let uid = currentOutputUID else { return }
+        let clamped = max(0, min(value.isFinite ? value : 0, 1.0))
+        if clamped > 0.001 {
+            lastNonZeroBass = clamped
+        }
+        bassBoost = clamped
+        store.setBassBoost(clamped, for: uid)
+
+        if permissionStatus == .deniedOrSilent && clamped > 0.001 {
+            permissionStatus = .unknown
+            silentSinceUptime = nil
+            engine.resetPermissionProbe()
+        }
+
+        if clamped > 0.001 {
+            unitySettleWork?.cancel()
+            coalesceRebuildWork?.cancel()
+            // Fast path: update atomic target live only if the global remainder tap is already active.
+            let hasGlobalTap = engine.currentSpecs.contains {
+                $0.key == TapEngine.globalRemainderKey && $0.targetOutputUID == uid
+            }
+            if hasGlobalTap && engine.setBassBoost(clamped, for: uid) {
+                return
+            }
+            syncEngine()
+            retimeTimers()
+        } else {
+            _ = engine.setBassBoost(0, for: uid)
+            scheduleUnitySettle(after: 0.4)
+        }
+    }
+
+    func toggleBassBoost() {
+        if bassBoost > 0.001 {
+            setBassBoost(0)
+        } else {
+            setBassBoost(max(0.05, lastNonZeroBass))
+        }
     }
 
     func selectOutput(_ device: OutputDevice) {
@@ -397,10 +445,29 @@ final class MixerCoordinator: ObservableObject {
         }
     }
 
+    func resetApps() {
+        coalesceRebuildWork?.cancel()
+        unitySettleWork?.cancel()
+        MixerReducer.resetAll(rows: &rows, store: store)
+        if bassBoost <= 0.001 {
+            engine.teardownAll()
+            silentSinceUptime = nil
+            if permissionStatus == .deniedOrSilent || permissionStatus == .checking || permissionStatus == .granted {
+                permissionStatus = TapEngine.verifyHostUsageDescription() ? .unknown : .missingUsageDescription
+            }
+        } else {
+            syncEngine()
+        }
+        retimeTimers()
+    }
+
     func resetAll() {
         coalesceRebuildWork?.cancel()
         unitySettleWork?.cancel()
         MixerReducer.resetAll(rows: &rows, store: store)
+        store.forgetAllBass()
+        bassBoost = 0
+        lastNonZeroBass = 0.5
         engine.teardownAll()
         silentSinceUptime = nil
         if permissionStatus == .deniedOrSilent || permissionStatus == .checking || permissionStatus == .granted {
@@ -466,7 +533,15 @@ final class MixerCoordinator: ObservableObject {
             availableOutputUIDs: availableUIDs,
             maxBoost: maxSlider
         )
-        let allowed = engine.apply(desired)
+        var bassLevels: [String: Float] = [:]
+        let globalBassUID: String?
+        if let uid = currentOutputUID, bassBoost > 0.001 {
+            bassLevels[uid] = bassBoost
+            globalBassUID = uid
+        } else {
+            globalBassUID = nil
+        }
+        let allowed = engine.apply(desired, globalBassOutputUID: globalBassUID, bassLevelsByOutput: bassLevels)
         if !allowed {
             permissionStatus = .missingUsageDescription
         }
@@ -497,6 +572,7 @@ final class MixerCoordinator: ObservableObject {
             devices: deviceItems,
             mainVolume: mainVolume.map { Int(($0 * 100).rounded()) },
             mainMuted: mainMuted,
+            bassBoost: Int((bassBoost * 100).rounded()),
             permissionStatus: permissionStatus,
             boostEnabled: boostEnabled
         )

@@ -35,6 +35,7 @@ public struct ControlSnapshot: Codable, Equatable, Sendable {
     public let devices: [Device]
     public let mainVolume: Int?
     public let mainMuted: Bool
+    public let bassBoost: Int
     public let permissionStatus: PermissionStatus
     public let boostEnabled: Bool
 
@@ -43,6 +44,7 @@ public struct ControlSnapshot: Codable, Equatable, Sendable {
         devices: [Device],
         mainVolume: Int?,
         mainMuted: Bool,
+        bassBoost: Int = 0,
         permissionStatus: PermissionStatus,
         boostEnabled: Bool
     ) {
@@ -50,6 +52,7 @@ public struct ControlSnapshot: Codable, Equatable, Sendable {
         self.devices = devices
         self.mainVolume = mainVolume
         self.mainMuted = mainMuted
+        self.bassBoost = bassBoost
         self.permissionStatus = permissionStatus
         self.boostEnabled = boostEnabled
     }
@@ -86,6 +89,7 @@ public enum ControlCommand: Equatable, Sendable {
     case setDevice(uid: String)
     case setMainVolume(level: Float)
     case setMainMute(muted: Bool)
+    case setBassBoost(level: Float)
     case setBoost(enabled: Bool)
     case reset
 }
@@ -162,6 +166,11 @@ public enum ControlProtocol {
                 return .failure(ControlParseError("setMainMute needs a boolean muted"))
             }
             return .success(.setMainMute(muted: muted))
+        case "setBassBoost":
+            guard let value = parsePercent(max: 100.0) else {
+                return .failure(ControlParseError("level must be 0-100"))
+            }
+            return .success(.setBassBoost(level: value))
         case "setBoost":
             guard let enabled = request["enabled"] as? Bool else {
                 return .failure(ControlParseError("setBoost needs a boolean enabled"))

@@ -29,6 +29,9 @@ struct ControlProtocolTests {
 
         let resetData = Data(#"{"cmd":"reset"}"#.utf8)
         #expect(try ControlProtocol.parse(line: resetData, boostEnabled: false).get() == .reset)
+
+        let bassData = Data(#"{"cmd":"setBassBoost","level":65}"#.utf8)
+        #expect(try ControlProtocol.parse(line: bassData, boostEnabled: false).get() == .setBassBoost(level: 0.65))
     }
 
     @Test("Rejects out-of-range levels and boolean levels without clamping")
@@ -53,15 +56,30 @@ struct ControlProtocolTests {
         } else {
             Issue.record("Expected failure for boolean level")
         }
+
+        let badBass = Data(#"{"cmd":"setBassBoost","level":120}"#.utf8)
+        if case .failure = ControlProtocol.parse(line: badBass, boostEnabled: false) {
+            // expected
+        } else {
+            Issue.record("Expected failure for bass level > 100")
+        }
+
+        let boolBass = Data(#"{"cmd":"setBassBoost","level":true}"#.utf8)
+        if case .failure = ControlProtocol.parse(line: boolBass, boostEnabled: false) {
+            // expected
+        } else {
+            Issue.record("Expected failure for boolean bass level")
+        }
     }
 
-    @Test("Snapshot JSON encodes permissionStatus, boostEnabled, and nullable mainVolume")
+    @Test("Snapshot JSON encodes permissionStatus, boostEnabled, bassBoost, and nullable mainVolume")
     func snapshotEncoding() throws {
         let snap = ControlSnapshot(
             apps: [.init(bundleId: "com.hnc.Discord", name: "Discord", level: 70, muted: false, outputUid: nil)],
             devices: [.init(uid: "BuiltInSpeakerDevice", name: "Mac Studio Speakers", current: true, hasVolume: true)],
             mainVolume: nil,
             mainMuted: false,
+            bassBoost: 45,
             permissionStatus: .granted,
             boostEnabled: true
         )
@@ -69,6 +87,7 @@ struct ControlProtocolTests {
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(json["permissionStatus"] as? String == "granted")
         #expect(json["boostEnabled"] as? Bool == true)
+        #expect(json["bassBoost"] as? Int == 45)
         #expect(json["mainVolume"] == nil)
     }
 }

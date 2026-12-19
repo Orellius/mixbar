@@ -53,7 +53,14 @@ public enum DSPMixer {
         peaks: UnsafeMutablePointer<Float>,
         rampFrames: Int,
         lastTargetGains: UnsafeMutablePointer<Float>? = nil,
-        rampRemaining: UnsafeMutablePointer<Int>? = nil
+        rampRemaining: UnsafeMutablePointer<Int>? = nil,
+        bassConfig: BassFilterConfig? = nil,
+        targetBassAmount: Float = 0,
+        currentBassAmount: UnsafeMutablePointer<Float>? = nil,
+        cachedBassAmount: UnsafeMutablePointer<Float>? = nil,
+        cachedBassCoeffs: UnsafeMutablePointer<BiquadCoefficients>? = nil,
+        bassChannelStates: UnsafeMutablePointer<BiquadChannelState>? = nil,
+        bassChannelCount: Int = 0
     ) -> Bool {
         // 1. Clear every output buffer completely.
         var maxOutputFrames = 0
@@ -189,7 +196,26 @@ public enum DSPMixer {
             peaks[tapIdx] = min(tapPeak, 2.0)
         }
 
-        // 3. Soft-limit summed output samples to prevent digital clipping.
+        // 3. Apply optional low-shelf bass boost before final soft limiting.
+        if let bassConfig,
+           let curBass = currentBassAmount,
+           let cacheBass = cachedBassAmount,
+           let cacheCoeffs = cachedBassCoeffs,
+           let states = bassChannelStates,
+           bassChannelCount > 0 {
+            BassFilter.processOutputs(
+                outputs: outputs,
+                config: bassConfig,
+                targetAmount: targetBassAmount,
+                currentAmount: &curBass.pointee,
+                cachedAmount: &cacheBass.pointee,
+                cachedCoefficients: &cacheCoeffs.pointee,
+                channelStates: states,
+                maxChannelStates: bassChannelCount
+            )
+        }
+
+        // 4. Soft-limit summed output samples to prevent digital clipping.
         for outIdx in 0..<outputs.count {
             let outBuf = outputs[outIdx]
             let sampleCount = outBuf.frameCount * outBuf.channelCount
@@ -214,7 +240,14 @@ public enum DSPMixer {
         peaks: UnsafeMutablePointer<Float>,
         rampFrames: Int,
         lastTargetGains: UnsafeMutablePointer<Float>? = nil,
-        rampRemaining: UnsafeMutablePointer<Int>? = nil
+        rampRemaining: UnsafeMutablePointer<Int>? = nil,
+        bassConfig: BassFilterConfig? = nil,
+        targetBassAmount: Float = 0,
+        currentBassAmount: UnsafeMutablePointer<Float>? = nil,
+        cachedBassAmount: UnsafeMutablePointer<Float>? = nil,
+        cachedBassCoeffs: UnsafeMutablePointer<BiquadCoefficients>? = nil,
+        bassChannelStates: UnsafeMutablePointer<BiquadChannelState>? = nil,
+        bassChannelCount: Int = 0
     ) -> Bool {
         inputs.withUnsafeBufferPointer { inPtr in
             outputs.withUnsafeBufferPointer { outPtr in
@@ -229,7 +262,14 @@ public enum DSPMixer {
                             peaks: peaks,
                             rampFrames: rampFrames,
                             lastTargetGains: lastTargetGains,
-                            rampRemaining: rampRemaining
+                            rampRemaining: rampRemaining,
+                            bassConfig: bassConfig,
+                            targetBassAmount: targetBassAmount,
+                            currentBassAmount: currentBassAmount,
+                            cachedBassAmount: cachedBassAmount,
+                            cachedBassCoeffs: cachedBassCoeffs,
+                            bassChannelStates: bassChannelStates,
+                            bassChannelCount: bassChannelCount
                         )
                     }
                 }

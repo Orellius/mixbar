@@ -87,6 +87,7 @@ public final class LevelStore {
     private static let slidersKey = "appSliders"
     private static let mutesKey = "appMutes"
     private static let outputsKey = "appOutputs"
+    private static let bassKey = "bassByDevice"
     private static let boostKey = "boostEnabled"
 
     private let backing: LevelBackingStore
@@ -183,7 +184,29 @@ public final class LevelStore {
         }
     }
 
+    public func bassBoost(for outputUID: String) -> Float {
+        let raw = backing.floatDictionary(forKey: Self.bassKey)[outputUID] ?? 0
+        return max(0, min(raw.isFinite ? raw : 0, 1.0))
+    }
+
+    public func setBassBoost(_ value: Float, for outputUID: String) {
+        guard !outputUID.isEmpty else { return }
+        var current = backing.floatDictionary(forKey: Self.bassKey)
+        let clamped = max(0, min(value.isFinite ? value : 0, 1.0))
+        if clamped < 0.001 {
+            current.removeValue(forKey: outputUID)
+        } else {
+            current[outputUID] = clamped
+        }
+        backing.setFloatDictionary(current, forKey: Self.bassKey)
+    }
+
+    public func forgetAllBass() {
+        backing.removeObject(forKey: Self.bassKey)
+    }
+
     public var storedSliders: [String: Float] { backing.floatDictionary(forKey: Self.slidersKey) }
     public var storedMutes: [String: Bool] { backing.boolDictionary(forKey: Self.mutesKey) }
     public var storedOutputs: [String: String] { backing.stringDictionary(forKey: Self.outputsKey) }
+    public var storedBass: [String: Float] { backing.floatDictionary(forKey: Self.bassKey) }
 }

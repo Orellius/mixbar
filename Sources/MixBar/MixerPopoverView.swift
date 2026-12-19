@@ -125,7 +125,39 @@ struct MixerPopoverView: View {
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(0.09)))
 
             mainLevel
+            bassLevel
         }
+    }
+
+    private var bassLevel: some View {
+        HStack(spacing: 9) {
+            Button(action: model.toggleBassBoost) {
+                Image(systemName: "waveform.path")
+                    .font(.system(size: 11, weight: model.bassBoost > 0.001 ? .semibold : .regular))
+                    .frame(width: 16)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(model.bassBoost > 0.001 ? Color.accentColor : Color.secondary)
+            .accessibilityLabel(model.bassBoost > 0.001 ? "Disable Bass Boost" : "Enable Bass Boost")
+            .help("Bass Boost (+0 to +12 dB at 95 Hz, saved per output device)")
+
+            Slider(
+                value: Binding(
+                    get: { Double(model.bassBoost) },
+                    set: { model.setBassBoost(Float($0)) }
+                ),
+                in: 0...1
+            )
+            .controlSize(.small)
+            .help("Bass Boost (+0 to +12 dB at 95 Hz)")
+
+            Text("\(Int((model.bassBoost * 100).rounded()))%")
+                .font(.system(size: 11, design: .rounded))
+                .foregroundStyle(model.bassBoost > 0.001 ? Color.accentColor : Color.secondary)
+                .frame(width: 38, alignment: .trailing)
+                .monospacedDigit()
+        }
+        .disabled(model.currentOutputUID == nil)
     }
 
     private var currentDevice: OutputDevice? {
@@ -189,7 +221,7 @@ struct MixerPopoverView: View {
                     .kerning(0.6)
                 Spacer()
                 if model.rows.contains(where: \.needsTap) {
-                    Button("Reset", action: model.resetAll)
+                    Button("Reset", action: model.resetApps)
                         .buttonStyle(.plain)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)

@@ -49,6 +49,24 @@ public enum ProcessCatalog {
         return ProcessSnapshot(apps: apps, icons: icons)
     }
 
+    /// Translates MixBar's own PID to its CoreAudio process object ID.
+    /// Any global tap MUST exclude this object to prevent audio feedback loops.
+    public static func selfProcessObject() -> AudioObjectID? {
+        var pid = ProcessInfo.processInfo.processIdentifier
+        var addr = AudioObjectHelper.address(kAudioHardwarePropertyTranslatePIDToProcessObject)
+        var objectID = AudioObjectID(0)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        let status = AudioObjectGetPropertyData(
+            kSystemAudioObject,
+            &addr,
+            UInt32(MemoryLayout<pid_t>.size),
+            &pid,
+            &size,
+            &objectID
+        )
+        return (status == noErr && objectID != 0) ? objectID : nil
+    }
+
     private struct Owner {
         let key: String
         let name: String

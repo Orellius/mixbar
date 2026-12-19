@@ -5,8 +5,11 @@ import OSLog
 import Synchronization
 
 /// Manages private CoreAudio Process Taps grouped into one private aggregate per target output UID.
+/// When Bass Boost is active (`> 0%`) on an output device, adds one exclusive global remainder tap
+/// that excludes MixBar itself and every individually tapped process to prevent feedback loops.
 public final class TapEngine {
     public static let aggregateUIDPrefix = "com.orellius.mixbar.mixer."
+    public static let globalRemainderKey = "__mixbar_global_remainder__"
     private static let embeddedMarkers = [
         "/Contents/Helpers/",
         "/Contents/Library/LoginItems/",
@@ -81,10 +84,20 @@ public final class TapEngine {
         return found
     }
 
+    /// Updates Bass Boost amount (`0...1`) lock-free without rebuilding the aggregate.
+    /// Returns `false` when no aggregate is currently active for `outputUID`.
+    @discardableResult
+    public func setBassBoost(_ amount: Float, for outputUID: String) -> Bool {
+        guard let aggregate = aggregates[outputUID] else { return false }
+        aggregate.setBassBoost(amount)
+        return true
+    }
+
     public func peakLevels() -> [String: Float] {
         var result: [String: Float] = [:]
         for aggregate in aggregates.values {
             for (key, peak) in aggregate.readAndResetPeaks() {
+                if key == Self.globalRemainderKey { continue }
                 result[key] = max(result[key] ?? 0, peak)
             }
         }
@@ -94,8 +107,43 @@ public final class TapEngine {
     /// Reconciles running aggregates per `outputUID` so a change or failure on one output never
     /// glitches healthy aggregates on other outputs.
     @discardableResult
-    public func apply(_ desired: [TapSpec]) -> Bool {
-        guard !desired.isEmpty else {
+    public func apply(
+        _ desired: [TapSpec],
+        globalBassOutputUID: String? = nil,
+        bassLevelsByOutput: [String: Float] = [:]
+    ) -> Bool {
+        // Determine whether a global remainder tap is required for Bass Boost.
+        let wantsGlobalBass: Bool
+        if let bassUID = globalBassOutputUID, (bassLevelsByOutput[bassUID] ?? 0) > 0.001 {
+            wantsGlobalBass = true
+        } else {
+            wantsGlobalBass = false
+        }
+
+        var combinedSpecs = desired
+        if wantsGlobalBass, let bassUID = globalBassOutputUID {
+            guard let selfObj = ProcessCatalog.selfProcessObject(), selfObj != 0 else {
+                log.error("refusing to create global bass tap: cannot resolve self CoreAudio process object")
+                if desired.isEmpty {
+                    teardownAll()
+                }
+                return true
+            }
+            var excluded = Set<UInt32>([selfObj])
+            for spec in desired {
+                excluded.formUnion(spec.processObjects)
+            }
+            combinedSpecs.append(
+                TapSpec(
+                    key: Self.globalRemainderKey,
+                    processObjects: Array(excluded).sorted(),
+                    targetOutputUID: bassUID,
+                    linearGain: 1.0
+                )
+            )
+        }
+
+        guard !combinedSpecs.isEmpty else {
             teardownAll()
             return true
         }
@@ -110,7 +158,7 @@ public final class TapEngine {
             rawSawAudio.pointee.store(false, ordering: .relaxed)
         }
 
-        let desiredByOutput = Dictionary(grouping: desired, by: \.targetOutputUID)
+        let desiredByOutput = Dictionary(grouping: combinedSpecs, by: \.targetOutputUID)
 
         // 1. Tear down aggregates whose output UIDs are no longer needed.
         for outputUID in Array(aggregates.keys) where desiredByOutput[outputUID] == nil {
@@ -121,7 +169,10 @@ public final class TapEngine {
         // 2. Diff and update each output aggregate independently.
         var builtSpecs: [TapSpec] = []
         for (outputUID, targetSpecs) in desiredByOutput.sorted(by: { $0.key < $1.key }) {
+            let bassAmount = max(0, min(bassLevelsByOutput[outputUID] ?? 0, 1.0))
+
             if let existing = aggregates[outputUID] {
+                existing.setBassBoost(bassAmount)
                 let diff = MixerReducer.diffTaps(current: existing.specs, desired: targetSpecs)
                 switch diff {
                 case .unchanged:
@@ -134,8 +185,19 @@ public final class TapEngine {
                     builtSpecs.append(contentsOf: existing.specs)
                     continue
                 case .updateProcessesInPlace(let updates):
+                    // Order updates to avoid brief double-tapping: when the global remainder tap gains
+                    // exclusions, update it first; when shrinking exclusions, update per-app taps first.
+                    let existingRemainder = existing.specs.first(where: { $0.key == Self.globalRemainderKey })?.processObjects ?? []
+                    let nextRemainder = updates.first(where: { $0.key == Self.globalRemainderKey })?.processObjects
+                    let remainderGrowing = nextRemainder.map { !Set($0).subtracting(existingRemainder).isEmpty } ?? false
+                    let orderedUpdates = updates.sorted { a, b in
+                        let aRem = (a.key == Self.globalRemainderKey)
+                        let bRem = (b.key == Self.globalRemainderKey)
+                        if aRem == bRem { return a.key < b.key }
+                        return remainderGrowing ? aRem : !aRem
+                    }
                     var allUpdated = true
-                    for update in updates {
+                    for update in orderedUpdates {
                         if !existing.updateProcesses(for: update.key, processObjects: update.processObjects) {
                             allUpdated = false
                             break
@@ -152,7 +214,7 @@ public final class TapEngine {
                     break
                 }
 
-                // Rebuild only this output aggregate, preserving previous gains.
+                // Rebuild only this output aggregate, preserving previous gains and bass amount.
                 var previousGains: [String: Float] = [:]
                 for spec in existing.specs { previousGains[spec.key] = spec.linearGain }
                 existing.teardown()
@@ -162,6 +224,7 @@ public final class TapEngine {
                     outputUID: outputUID,
                     specs: targetSpecs,
                     initialGains: previousGains,
+                    initialBassAmount: bassAmount,
                     rawSawAudio: rawSawAudio,
                     log: log
                 ) {
@@ -173,6 +236,7 @@ public final class TapEngine {
                     outputUID: outputUID,
                     specs: targetSpecs,
                     initialGains: [:],
+                    initialBassAmount: bassAmount,
                     rawSawAudio: rawSawAudio,
                     log: log
                 ) {
@@ -217,11 +281,22 @@ private final class RenderState: @unchecked Sendable {
     let maxOutputBuffers: Int
     let rawSawAudio: UnsafeMutablePointer<Atomic<Bool>>
 
+    // Bass Boost DSP state (zero audio-thread allocations).
+    let bassConfig: BassFilterConfig
+    let targetBass: Atomic<UInt32>
+    let currentBassAmount: UnsafeMutablePointer<Float>
+    let cachedBassAmount: UnsafeMutablePointer<Float>
+    let cachedBassCoeffs: UnsafeMutablePointer<BiquadCoefficients>
+    let bassChannelStates: UnsafeMutablePointer<BiquadChannelState>
+    let bassChannelCount: Int
+
     init(
         slicesArray: [TapStreamSlice],
         actualInputBufferCount: Int,
+        outputChannelCount: Int,
         initialTargetGains: [Float],
         initialCurrentGains: [Float],
+        initialBassAmount: Float,
         sampleRate: Double,
         rawSawAudio: UnsafeMutablePointer<Atomic<Bool>>
     ) {
@@ -233,6 +308,19 @@ private final class RenderState: @unchecked Sendable {
         self.maxInputBuffers = max(16, maxSliceEnd, actualInputBufferCount)
         self.maxOutputBuffers = 16
         self.rawSawAudio = rawSawAudio
+
+        let safeBass = max(0, min(initialBassAmount.isFinite ? initialBassAmount : 0, 1.0))
+        self.bassConfig = BassFilterConfig(sampleRate: sampleRate)
+        self.targetBass = Atomic<UInt32>(safeBass.bitPattern)
+        self.currentBassAmount = .allocate(capacity: 1)
+        self.currentBassAmount.initialize(to: safeBass)
+        self.cachedBassAmount = .allocate(capacity: 1)
+        self.cachedBassAmount.initialize(to: safeBass)
+        self.cachedBassCoeffs = .allocate(capacity: 1)
+        self.cachedBassCoeffs.initialize(to: bassConfig.coefficients(forAmount: safeBass))
+        self.bassChannelCount = max(16, outputChannelCount)
+        self.bassChannelStates = .allocate(capacity: self.bassChannelCount)
+        self.bassChannelStates.initialize(repeating: BiquadChannelState(), count: self.bassChannelCount)
 
         self.targetGains = .allocate(capacity: count)
         self.peaks = .allocate(capacity: count)
@@ -280,6 +368,10 @@ private final class RenderState: @unchecked Sendable {
         scratchInputs.deallocate()
         scratchOutputs.deallocate()
         sentinelBuffer.deallocate()
+        currentBassAmount.deallocate()
+        cachedBassAmount.deallocate()
+        cachedBassCoeffs.deallocate()
+        bassChannelStates.deallocate()
     }
 
     func render(input: UnsafePointer<AudioBufferList>, output: UnsafeMutablePointer<AudioBufferList>) {
@@ -328,6 +420,7 @@ private final class RenderState: @unchecked Sendable {
         let outBuf = UnsafeBufferPointer(start: scratchOutputs, count: outCount)
         let sliceBuf = UnsafeBufferPointer(start: slices, count: sliceCount)
         let tgtBuf = UnsafeBufferPointer(start: scratchTargets, count: tapCount)
+        let desiredBass = Float(bitPattern: targetBass.load(ordering: .relaxed))
 
         let sawAudio = DSPMixer.mixRaw(
             inputs: inBuf,
@@ -338,7 +431,14 @@ private final class RenderState: @unchecked Sendable {
             peaks: peaksScratch,
             rampFrames: rampFrames,
             lastTargetGains: lastTargetGains,
-            rampRemaining: rampRemaining
+            rampRemaining: rampRemaining,
+            bassConfig: bassConfig,
+            targetBassAmount: desiredBass,
+            currentBassAmount: currentBassAmount,
+            cachedBassAmount: cachedBassAmount,
+            cachedBassCoeffs: cachedBassCoeffs,
+            bassChannelStates: bassChannelStates,
+            bassChannelCount: bassChannelCount
         )
 
         if sawAudio {
@@ -402,6 +502,7 @@ private final class DeviceAggregate {
         outputUID: String,
         specs requested: [TapSpec],
         initialGains: [String: Float],
+        initialBassAmount: Float,
         rawSawAudio: UnsafeMutablePointer<Atomic<Bool>>,
         log: Logger
     ) -> DeviceAggregate? {
@@ -413,16 +514,23 @@ private final class DeviceAggregate {
         var nextBufferIndex = 0
 
         for spec in requested {
+            let isGlobalRemainder = (spec.key == TapEngine.globalRemainderKey)
             guard !spec.processObjects.isEmpty else { continue }
             let uuid = UUID()
-            let desc = CATapDescription(stereoMixdownOfProcesses: spec.processObjects)
-            desc.name = "MixBar: \(spec.key)"
+            let desc: CATapDescription
+            if isGlobalRemainder {
+                desc = CATapDescription(stereoGlobalTapButExcludeProcesses: spec.processObjects)
+                desc.name = "MixBar: Global Bass Remainder"
+            } else {
+                desc = CATapDescription(stereoMixdownOfProcesses: spec.processObjects)
+                desc.name = "MixBar: \(spec.key)"
+                if #available(macOS 26.0, *) {
+                    desc.isProcessRestoreEnabled = true
+                }
+            }
             desc.uuid = uuid
             desc.isPrivate = true
             desc.muteBehavior = .mutedWhenTapped
-            if #available(macOS 26.0, *) {
-                desc.isProcessRestoreEnabled = true
-            }
 
             var tapID: AudioObjectID = 0
             let status = AudioHardwareCreateProcessTap(desc, &tapID)
@@ -491,8 +599,6 @@ private final class DeviceAggregate {
                     TapStreamSlice(tapIndex: idx, bufferStart: idx, bufferCount: 1, isNonInterleaved: false, channels: max(1, ch))
                 }
             } else if actualInputChannels.count > nextBufferIndex {
-                // On duplex sub-devices, hardware input buffers may precede or trail tap buffers.
-                // Check output stream format count log for diagnosis and bind tail buffers conservatively.
                 let offset = actualInputChannels.count - nextBufferIndex
                 log.warning("aggregate input buffer count \(actualInputChannels.count) != expected \(nextBufferIndex) on \(outputUID, privacy: .public); shifting slices by \(offset)")
                 slices = slices.map { s in
@@ -513,13 +619,16 @@ private final class DeviceAggregate {
         }
 
         let sampleRate = AudioObjectHelper.value(deviceID, kAudioDevicePropertyNominalSampleRate, default: Float64(48000)) ?? 48000
+        let outputChannels = max(2, AudioObjectHelper.channelCount(deviceID, scope: kAudioObjectPropertyScopeOutput))
         let targets = createdSpecs.map { $0.linearGain }
         let starts = createdSpecs.map { initialGains[$0.key] ?? $0.linearGain }
         let state = RenderState(
             slicesArray: slices,
             actualInputBufferCount: actualInputChannels.count,
+            outputChannelCount: outputChannels,
             initialTargetGains: targets,
             initialCurrentGains: starts,
+            initialBassAmount: initialBassAmount,
             sampleRate: sampleRate,
             rawSawAudio: rawSawAudio
         )
@@ -544,7 +653,7 @@ private final class DeviceAggregate {
             return nil
         }
 
-        log.info("mixing \(createdSpecs.count, privacy: .public) app(s) on \(outputUID, privacy: .public) at \(sampleRate, privacy: .public) Hz")
+        log.info("mixing \(createdSpecs.count, privacy: .public) tap(s) on \(outputUID, privacy: .public) at \(sampleRate, privacy: .public) Hz (bass=\(initialBassAmount, privacy: .public))")
         return DeviceAggregate(
             outputUID: outputUID,
             specs: createdSpecs,
@@ -568,11 +677,18 @@ private final class DeviceAggregate {
         return true
     }
 
+    func setBassBoost(_ amount: Float) {
+        let clamped = max(0, min(amount.isFinite ? amount : 0, 1.0))
+        renderState.targetBass.store(clamped.bitPattern, ordering: .relaxed)
+    }
+
     func updateProcesses(for key: String, processObjects: [UInt32]) -> Bool {
         guard let idx = keysToIndex[key] else { return false }
         let desc = tapDescriptions[idx]
+        let previous = desc.processes
         desc.processes = processObjects
         guard AudioObjectHelper.setTapDescription(taps[idx], description: desc) else {
+            desc.processes = previous
             return false
         }
         specs[idx] = TapSpec(
