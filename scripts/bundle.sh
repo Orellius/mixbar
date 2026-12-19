@@ -99,8 +99,8 @@ cat > "$STAGE/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key><string>com.orellius.mixbar</string>
   <key>CFBundleExecutable</key><string>MixBar</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>4</string>
-  <key>CFBundleShortVersionString</key><string>1.2.1</string>
+  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleShortVersionString</key><string>1.2.2</string>
   <key>LSUIElement</key><true/>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>CFBundleURLTypes</key>

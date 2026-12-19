@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.2 - 2026-12-19
+
+- Guarded `MixerCoordinator.updateSecondaryRateListeners` against duplicate CoreAudio device UIDs with `Dictionary(_:uniquingKeysWith:)` and cleared `secondaryRateTokens` immediately on `engine.teardownAll()` in `tickWatchdog`, `resetApps`, and `resetAll`.
+- Reused `DeviceController.nominalSampleRate(of:)` for aggregate sample-rate fallbacks in `TapEngine` to enforce `isFinite && > 0`.
+
 ## 1.2.1 - 2026-12-19
 
 - Aligned `DeviceAggregate.sampleRate` initialization in `TapEngine.build` with `liveSampleRate()` (preferring the physical `outputUID` device nominal sample rate) to prevent false `.rebuildNeeded` loops on virtual devices.

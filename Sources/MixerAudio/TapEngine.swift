@@ -523,7 +523,7 @@ private final class DeviceAggregate {
            let rate = DeviceController.nominalSampleRate(of: deviceID) {
             return rate
         }
-        return AudioObjectHelper.value(aggregateID, kAudioDevicePropertyNominalSampleRate, default: Float64(sampleRate)) ?? sampleRate
+        return DeviceController.nominalSampleRate(of: aggregateID) ?? sampleRate
     }
 
     static func build(
@@ -647,7 +647,7 @@ private final class DeviceAggregate {
         }
 
         let physicalRate = DeviceController.deviceID(forUID: outputUID).flatMap(DeviceController.nominalSampleRate(of:))
-        let sampleRate = physicalRate ?? AudioObjectHelper.value(deviceID, kAudioDevicePropertyNominalSampleRate, default: Float64(48000)) ?? 48000
+        let sampleRate = physicalRate ?? DeviceController.nominalSampleRate(of: deviceID) ?? 48000
         let actualOutputBuffers = AudioObjectHelper.bufferChannelCounts(deviceID, scope: kAudioObjectPropertyScopeOutput)
         let outputChannels = max(2, actualOutputBuffers.reduce(0, +))
         let targets = createdSpecs.map { $0.linearGain }

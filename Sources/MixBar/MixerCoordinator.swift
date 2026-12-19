@@ -295,6 +295,7 @@ final class MixerCoordinator: ObservableObject {
             }
         case .teardown(let status):
             engine.teardownAll()
+            secondaryRateTokens.removeAll()
             permissionStatus = status
             silentSinceUptime = nil
             clearPeaksIfNeeded()
@@ -453,6 +454,7 @@ final class MixerCoordinator: ObservableObject {
         MixerReducer.resetAll(rows: &rows, store: store)
         if bassBoost <= 0.001 {
             engine.teardownAll()
+            secondaryRateTokens.removeAll()
             silentSinceUptime = nil
             if permissionStatus == .deniedOrSilent || permissionStatus == .checking || permissionStatus == .granted {
                 permissionStatus = TapEngine.verifyHostUsageDescription() ? .unknown : .missingUsageDescription
@@ -471,6 +473,7 @@ final class MixerCoordinator: ObservableObject {
         bassBoost = 0
         lastNonZeroBass = 0.5
         engine.teardownAll()
+        secondaryRateTokens.removeAll()
         silentSinceUptime = nil
         if permissionStatus == .deniedOrSilent || permissionStatus == .checking || permissionStatus == .granted {
             permissionStatus = TapEngine.verifyHostUsageDescription() ? .unknown : .missingUsageDescription
@@ -557,7 +560,7 @@ final class MixerCoordinator: ObservableObject {
         if let currentUID = currentOutputUID {
             secondaryUIDs.remove(currentUID)
         }
-        let outputsByUID = Dictionary(uniqueKeysWithValues: outputs.map { ($0.uid, $0) })
+        let outputsByUID = Dictionary(outputs.map { ($0.uid, $0) }, uniquingKeysWith: { first, _ in first })
         for uid in Array(secondaryRateTokens.keys) {
             guard secondaryUIDs.contains(uid),
                   let device = outputsByUID[uid],
