@@ -39,7 +39,9 @@ public enum AudioObjectHelper {
             guard let base = raw.baseAddress else { return kAudioHardwareUnspecifiedError }
             return AudioObjectGetPropertyData(object, &addr, 0, nil, &size, base)
         }
-        return status == noErr ? out : []
+        guard status == noErr else { return [] }
+        let actualCount = min(count, Int(size) / MemoryLayout<AudioObjectID>.size)
+        return Array(out.prefix(actualCount))
     }
 
     public static func string(

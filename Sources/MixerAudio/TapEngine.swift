@@ -42,7 +42,7 @@ public final class TapEngine {
     public static func verifyHostUsageDescription() -> Bool {
         guard hasUsageDescription(in: Bundle.main) else { return false }
         var path = Bundle.main.bundleURL.standardizedFileURL.path
-        while let markerRange = embeddedMarkers.compactMap({ path.range(of: $0, options: .backwards) }).first {
+        while let markerRange = embeddedMarkers.compactMap({ path.range(of: $0, options: .backwards) }).max(by: { $0.lowerBound < $1.lowerBound }) {
             let hostPath = String(path[path.startIndex..<markerRange.lowerBound])
             guard let hostBundle = Bundle(path: hostPath), hasUsageDescription(in: hostBundle) else {
                 return false
@@ -219,6 +219,7 @@ private final class RenderState: @unchecked Sendable {
 
     init(
         slicesArray: [TapStreamSlice],
+        actualInputBufferCount: Int,
         initialTargetGains: [Float],
         initialCurrentGains: [Float],
         sampleRate: Double,
@@ -228,7 +229,8 @@ private final class RenderState: @unchecked Sendable {
         self.tapCount = initialTargetGains.count
         self.rampFrames = max(1, Int(sampleRate * 0.005))
         self.sliceCount = slicesArray.count
-        self.maxInputBuffers = max(16, slicesArray.reduce(0) { $0 + $1.bufferCount } + 8)
+        let maxSliceEnd = slicesArray.map { $0.bufferStart + $0.bufferCount }.max() ?? 0
+        self.maxInputBuffers = max(16, maxSliceEnd, actualInputBufferCount)
         self.maxOutputBuffers = 16
         self.rawSawAudio = rawSawAudio
 
@@ -515,6 +517,7 @@ private final class DeviceAggregate {
         let starts = createdSpecs.map { initialGains[$0.key] ?? $0.linearGain }
         let state = RenderState(
             slicesArray: slices,
+            actualInputBufferCount: actualInputChannels.count,
             initialTargetGains: targets,
             initialCurrentGains: starts,
             sampleRate: sampleRate,

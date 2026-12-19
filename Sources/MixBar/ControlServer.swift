@@ -49,13 +49,17 @@ final class ControlServer {
         let state = ioState
         let logger = log
         let onLine: @Sendable (UInt64, Data) -> Void = { [weak self] clientID, line in
-            Task { @MainActor [weak self] in
-                self?.handle(line: line, from: clientID)
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.handle(line: line, from: clientID)
+                }
             }
         }
         let onSubscriberCount: @Sendable (Int) -> Void = { [weak self] count in
-            Task { @MainActor [weak self] in
-                self?.applySubscriberCount(count)
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.applySubscriberCount(count)
+                }
             }
         }
 
