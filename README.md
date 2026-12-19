@@ -1,42 +1,74 @@
 # MixBar
 
-Windows-style per-app volume mixer for macOS using CoreAudio Process Taps. No virtual audio driver, no kernel extension, zero audio-path overhead when every app sits at 100%.
+MixBar is a macOS menu-bar volume mixer built on CoreAudio Process Taps. It installs no virtual audio driver or kernel extension and adds zero audio-path overhead when every app sits at 100%.
 
-## Features
+## Requirements
 
-- Per-app volume sliders with quadratic perceptual taper (`0.5` = `-12 dB`) and 5ms click-free ramping.
-- Optional `150%` boost mode (`2.0x` gain) paired with a soft limiter to prevent clipping.
-- Per-device **Bass Boost** (`0%...100%`, `0 dB` to `+12 dB` low-shelf EQ at `95 Hz`) using a self-excluding global remainder tap (zero overhead at `0%`; note: while above `0%`, non-excluded apps playing to secondary outputs are routed to the default output).
-- Per-app mute (dragging a muted slider unmutes immediately and restores remembered level on unmute).
-- Per-app output routing (one private aggregate per target output UID).
-- Output device switcher (switches both default and system outputs) with main volume and mute.
-- Live peak meter bars on tapped apps while the popover is open (20Hz polling, zero CPU when closed).
-- Fail-safe TCC protection: verifies `NSAudioCaptureUsageDescription` on the host bundle and auto-releases taps if macOS returns silence for 2.0s during active playback.
-- Race-free UNIX control socket at `~/Library/Application Support/com.orellius.mixbar/control.sock`.
+- macOS 15.0 or later
+- Swift 6.0 (Xcode Command Line Tools or Xcode)
 
-## Build & Install
+## What it does
+
+- **Per-app volume sliders** with a quadratic perceptual taper (`0.5` maps to `-12 dB`) and `5 ms` linear gain ramping.
+- **Optional 150% boost mode** extending slider gain linearly to `2.0x` (`+6 dB`) behind the limiter and safety soft-clipper.
+- **Per-device Bass Boost** from `0%` to `100%` (`0 dB` to `+12 dB` at `95 Hz`) using a `Double`-precision TDF-II RBJ low-shelf biquad (`S = 1.0`, `0 dB` pre-trim), `25 ms` sample-rate-normalized exponential smoothing, and per-sample coefficient interpolation. At `0%`, no global remainder tap is created. While above `0%`, non-excluded apps playing to secondary outputs route through the default output.
+- **Stereo-linked feedforward peak limiter** modeled on [arXiv:2411.04337](https://arxiv.org/abs/2411.04337) (`-0.6 dBFS` threshold, `0.3 ms`/`0.4 ms` attack, `150 ms`/`120 ms` release). It keeps a full-scale `+10 dB` `50 Hz` sine wave under `2%` THD and leaves audio below threshold bit-exact.
+- **Per-app mute and output routing** using one private CoreAudio aggregate device per target output UID. Dragging a muted slider above `0%` unmutes it immediately.
+- **Sample-rate change handling** watching `kAudioDevicePropertyNominalSampleRate` on both the default output and routed secondary outputs, rebuilding aggregates when the live rate changes by more than `1.0 Hz`.
+- **Output device switcher** updating both default and system outputs, with main volume and mute controls.
+- **Live peak meters** polled at `20 Hz` only while the popover is open.
+- **TCC fail-safe checks** verifying `NSAudioCaptureUsageDescription` on the host bundle, reading `CGPreflightScreenCaptureAccess()` so silent apps do not trip false blocks when permission is already granted, and releasing taps after `8.0s` of silence when audio permission cannot be verified.
+- **UNIX control socket** for scripting and automation.
+
+## Build and install
 
 ```sh
 ./scripts/install.sh
 ```
 
-Builds a release `MixBar.app`, signs it with your local `Apple Development` or `Developer ID Application` certificate so TCC grants survive rebuilds, installs to `/Applications/MixBar.app`, and launches it.
+`scripts/install.sh` builds a release `MixBar.app`, signs it with your local `Apple Development` or `Developer ID Application` certificate so macOS TCC grants survive rebuilds, replaces `/Applications/MixBar.app` atomically, and launches it. If no certificate is present, `scripts/bundle.sh` falls back to ad-hoc signing, which resets TCC grants on rebuild.
 
-## Control Socket
+Run tests and strict compilation directly with SwiftPM.
 
-Line-delimited JSON commands:
-- `{"cmd":"state"}`
-- `{"cmd":"subscribe"}`
-- `{"cmd":"setLevel","bundleId":"...","level":50}`
-- `{"cmd":"mute","bundleId":"...","muted":true}`
-- `{"cmd":"setAppDevice","bundleId":"...","uid":"..."}` (`null` for system default)
-- `{"cmd":"setDevice","uid":"..."}`
-- `{"cmd":"setMainVolume","level":80}`
-- `{"cmd":"setMainMute","muted":true}`
-- `{"cmd":"setBassBoost","level":40}`
-- `{"cmd":"setBoost","enabled":true}`
-- `{"cmd":"reset"}`
+```sh
+swift test
+swift build -c release -Xswiftc -warnings-as-errors
+```
 
-## URL Scheme
+## Permissions
+
+MixBar requires `NSAudioCaptureUsageDescription` in its bundle `Info.plist` and macOS permission under **System Settings > Privacy & Security > Screen & System Audio Recording** (or **System Audio Recording Only**). MixBar never records or stores audio.
+
+## Architecture
+
+| Target | Responsibility |
+| --- | --- |
+| `MixerCore` | Pure Swift DSP (`BassFilter`, `OutputLimiter`, `DSPMixer`, `VolumeCurve`), state reducer (`MixerReducer`), `LevelStore`, and `ControlProtocol`. Zero `AppKit` or `CoreAudio` imports. |
+| `MixerAudio` | CoreAudio Process Tap engine (`TapEngine`), lock-free `RenderState` IOProc, device listeners (`DeviceController`), and process grouping (`ProcessCatalog`). |
+| `MixBar` | SwiftUI and AppKit menu-bar app, `MixerCoordinator`, `ControlServer` UNIX socket daemon, and login-item integration. |
+
+## Control socket
+
+MixBar listens on `~/Library/Application Support/com.orellius.mixbar/control.sock` (`0600`) and accepts line-delimited JSON commands.
+
+| Command | Example |
+| --- | --- |
+| State snapshot | `{"cmd":"state"}` |
+| Subscribe to changes | `{"cmd":"subscribe"}` |
+| Set app level | `{"cmd":"setLevel","bundleId":"com.example.App","level":50}` |
+| Mute or unmute app | `{"cmd":"mute","bundleId":"com.example.App","muted":true}` |
+| Route app output (`null` for default) | `{"cmd":"setAppDevice","bundleId":"com.example.App","uid":"..."}` |
+| Switch default output | `{"cmd":"setDevice","uid":"..."}` |
+| Set main volume | `{"cmd":"setMainVolume","level":80}` |
+| Mute or unmute main output | `{"cmd":"setMainMute","muted":true}` |
+| Set Bass Boost (`0` to `100`) | `{"cmd":"setBassBoost","level":40}` |
+| Toggle `150%` boost mode | `{"cmd":"setBoost","enabled":true}` |
+| Reset all app levels and Bass Boost | `{"cmd":"reset"}` |
+
+## URL scheme
 
 `open mixbar://open` opens and focuses the popover.
+
+## License
+
+[MIT](LICENSE)
