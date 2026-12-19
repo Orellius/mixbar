@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.5 (2026-12-19)
+
+### Fixed
+- Set `0755` permissions on the staged `MixBar.app` bundle root in `scripts/bundle.sh` instead of inheriting `mktemp -d`'s `0700`, fixing multi-user `/Applications` access on Homebrew Cask installs.
+
 ## 1.2.4 (2026-12-19)
 
 ### Changed

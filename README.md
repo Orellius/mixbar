@@ -10,7 +10,7 @@ MixBar is a macOS menu-bar volume mixer built on CoreAudio Process Taps. It inst
 brew install --cask orellius/tap/mixbar
 ```
 
-**Direct download:** grab `MixBar-v1.2.4.zip` from [GitHub Releases](https://github.com/Orellius/mixbar/releases/latest), unzip, and drag `MixBar.app` into `/Applications`.
+**Direct download:** grab `MixBar-v1.2.5.zip` from [GitHub Releases](https://github.com/Orellius/mixbar/releases/latest), unzip, and drag `MixBar.app` into `/Applications`.
 
 > First launch note: ad-hoc signed builds may require right-click -> Open (or `xattr -cr /Applications/MixBar.app`). Grant **System Audio Recording** when prompted so CoreAudio can tap per-app streams.
 

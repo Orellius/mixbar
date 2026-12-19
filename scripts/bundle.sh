@@ -81,6 +81,7 @@ BIN="$ROOT/.build/$CONFIG/MixBar"
 
 APP="$ROOT/MixBar.app"
 STAGE="$(mktemp -d "$ROOT/.MixBar.app.stage.XXXXXX")"
+chmod 755 "$STAGE"
 OLD_APP=""
 cleanup() {
   if [ -n "$STAGE" ] && [ -d "$STAGE" ]; then rm -rf "$STAGE"; fi
@@ -99,8 +100,8 @@ cat > "$STAGE/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key><string>com.orellius.mixbar</string>
   <key>CFBundleExecutable</key><string>MixBar</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>7</string>
-  <key>CFBundleShortVersionString</key><string>1.2.4</string>
+  <key>CFBundleVersion</key><string>8</string>
+  <key>CFBundleShortVersionString</key><string>1.2.5</string>
   <key>LSUIElement</key><true/>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>CFBundleURLTypes</key>
