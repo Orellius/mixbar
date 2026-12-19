@@ -76,6 +76,14 @@ struct MixerStateMachineTests {
         #expect(MixerReducer.diffTaps(current: cur, desired: routeChange) == .rebuildNeeded)
     }
 
+    @Test("TapDiff triggers rebuild when sample rate changes even if taps are identical")
+    func tapDiffDetectsSampleRateChange() {
+        let cur = [TapSpec(key: "com.spotify.client", processObjects: [10], targetOutputUID: "speakers", linearGain: 1.0)]
+        #expect(MixerReducer.diffTaps(current: cur, desired: cur, currentSampleRate: 48_000, desiredSampleRate: 48_000) == .unchanged)
+        #expect(MixerReducer.diffTaps(current: cur, desired: cur, currentSampleRate: 48_000, desiredSampleRate: 96_000) == .rebuildNeeded)
+        #expect(MixerReducer.diffTaps(current: cur, desired: cur, currentSampleRate: 44_100, desiredSampleRate: 48_000) == .rebuildNeeded)
+    }
+
     @Test("DMN watchdog refuses missing plist, tears down after 2s silent denial, survives post-audio pause")
     func watchdogDecisionTable() {
         #expect(

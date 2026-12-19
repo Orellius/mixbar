@@ -54,6 +54,37 @@ public enum DeviceController {
         return AudioObjectHelper.string(device, kAudioDevicePropertyDeviceUID)
     }
 
+    public static func deviceID(forUID uid: String) -> AudioObjectID? {
+        guard !uid.isEmpty else { return nil }
+        for id in AudioObjectHelper.ids(kSystemAudioObject, kAudioHardwarePropertyDevices) {
+            guard let candidate = AudioObjectHelper.string(id, kAudioDevicePropertyDeviceUID),
+                  !candidate.hasPrefix(TapEngine.aggregateUIDPrefix),
+                  candidate == uid else {
+                continue
+            }
+            return id
+        }
+        return nil
+    }
+
+    public static func nominalSampleRate(of device: AudioObjectID) -> Double? {
+        guard device != 0,
+              let rate = AudioObjectHelper.value(device, kAudioDevicePropertyNominalSampleRate, default: Float64(0)),
+              rate.isFinite,
+              rate > 0 else {
+            return nil
+        }
+        return rate
+    }
+
+    public static func watchSampleRate(
+        _ device: AudioObjectID,
+        onChange: @escaping @Sendable () -> Void
+    ) -> ListenerToken? {
+        guard device != 0 else { return nil }
+        return AudioObjectHelper.listen(device, kAudioDevicePropertyNominalSampleRate, handler: onChange)
+    }
+
     public static func setDefaultOutput(_ device: AudioObjectID) {
         let global = kAudioObjectPropertyScopeGlobal
         AudioObjectHelper.setValue(kSystemAudioObject, kAudioHardwarePropertyDefaultOutputDevice, global, kAudioObjectPropertyElementMain, device)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 - 2026-12-19
+
+- Upgraded **Bass Boost** low-shelf biquad (`BassFilter`) to `Double`-precision TDF-II with `S = 1.0` steepest monotonic slope (cutting `190 Hz` bleed roughly in half while strengthening `50 Hz`), `0 dB` pre-trim, `exp2` coefficient math, sample-rate-normalized exponential one-pole smoothing (`25 ms` tau), and per-sample linear coefficient interpolation to eliminate chunk-boundary zipper noise.
+- Added stereo-linked feedforward peak limiter (`OutputLimiter`, modeled after `arxiv-audio-drc` Eq. 1-11 with `-0.6 dBFS` threshold and separate attack/release constants) before the safety `softLimit` ceiling, keeping full-scale `+10 dB` `50 Hz` bass boost clean (`< 2%` THD instead of `32.1%` static waveshaping distortion) and leaving audio below threshold bit-exact.
+- Fixed silent sample-rate transition bug by comparing live device `NominalSampleRate` in `MixerReducer.diffTaps` and `TapEngine.apply`, sizing `maxOutputBuffers` dynamically, and registering `NominalSampleRate` listeners on secondary routed output devices in `MixerCoordinator`.
+- Added unit tests covering `S = 1.0` frequency response, `192 kHz` DC precision, zipper-free fast sweep continuity, steady-state `50 Hz` THD, stereo-linked L/R balance, limiter transparency, and sample-rate-triggered rebuilds.
+
 ## 1.1.0 - 2026-12-19
 
 - Added per-device **Bass Boost** (`0%...100%`, `0 dB` to `+12 dB` RBJ low-shelf biquad EQ at `95 Hz`, saved per output UID).

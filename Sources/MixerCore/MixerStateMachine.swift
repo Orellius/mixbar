@@ -255,10 +255,21 @@ public enum MixerReducer {
         }
     }
 
-    /// Compares active taps with desired specs using `(key, targetOutputUID, sortedProcessObjects)`.
-    public static func diffTaps(current: [TapSpec], desired: [TapSpec]) -> TapDiff {
+    /// Compares active taps with desired specs using `(key, targetOutputUID, sortedProcessObjects)`
+    /// and optionally forces a rebuild when the live device sample rate changed by more than `1.0 Hz`.
+    public static func diffTaps(
+        current: [TapSpec],
+        desired: [TapSpec],
+        currentSampleRate: Double? = nil,
+        desiredSampleRate: Double? = nil
+    ) -> TapDiff {
         if current.isEmpty && desired.isEmpty {
             return .unchanged
+        }
+        if let curRate = currentSampleRate, let desRate = desiredSampleRate,
+           curRate.isFinite, desRate.isFinite, curRate > 0, desRate > 0,
+           abs(curRate - desRate) > 1.0 {
+            return .rebuildNeeded
         }
         guard current.count == desired.count else {
             return .rebuildNeeded

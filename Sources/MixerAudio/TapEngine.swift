@@ -173,7 +173,13 @@ public final class TapEngine {
 
             if let existing = aggregates[outputUID] {
                 existing.setBassBoost(bassAmount)
-                let diff = MixerReducer.diffTaps(current: existing.specs, desired: targetSpecs)
+                let liveRate = existing.liveSampleRate()
+                let diff = MixerReducer.diffTaps(
+                    current: existing.specs,
+                    desired: targetSpecs,
+                    currentSampleRate: existing.sampleRate,
+                    desiredSampleRate: liveRate
+                )
                 switch diff {
                 case .unchanged:
                     builtSpecs.append(contentsOf: existing.specs)
@@ -290,9 +296,14 @@ private final class RenderState: @unchecked Sendable {
     let bassChannelStates: UnsafeMutablePointer<BiquadChannelState>
     let bassChannelCount: Int
 
+    // Stereo-linked feedforward peak limiter state (zero audio-thread allocations).
+    let outputLimiterConfig: OutputLimiterConfig
+    let outputLimiterState: UnsafeMutablePointer<OutputLimiterState>
+
     init(
         slicesArray: [TapStreamSlice],
         actualInputBufferCount: Int,
+        actualOutputBufferCount: Int,
         outputChannelCount: Int,
         initialTargetGains: [Float],
         initialCurrentGains: [Float],
@@ -306,7 +317,7 @@ private final class RenderState: @unchecked Sendable {
         self.sliceCount = slicesArray.count
         let maxSliceEnd = slicesArray.map { $0.bufferStart + $0.bufferCount }.max() ?? 0
         self.maxInputBuffers = max(16, maxSliceEnd, actualInputBufferCount)
-        self.maxOutputBuffers = 16
+        self.maxOutputBuffers = max(16, actualOutputBufferCount)
         self.rawSawAudio = rawSawAudio
 
         let safeBass = max(0, min(initialBassAmount.isFinite ? initialBassAmount : 0, 1.0))
@@ -321,6 +332,9 @@ private final class RenderState: @unchecked Sendable {
         self.bassChannelCount = max(16, outputChannelCount)
         self.bassChannelStates = .allocate(capacity: self.bassChannelCount)
         self.bassChannelStates.initialize(repeating: BiquadChannelState(), count: self.bassChannelCount)
+        self.outputLimiterConfig = OutputLimiterConfig(sampleRate: sampleRate)
+        self.outputLimiterState = .allocate(capacity: 1)
+        self.outputLimiterState.initialize(to: OutputLimiterState())
 
         self.targetGains = .allocate(capacity: count)
         self.peaks = .allocate(capacity: count)
@@ -372,6 +386,7 @@ private final class RenderState: @unchecked Sendable {
         cachedBassAmount.deallocate()
         cachedBassCoeffs.deallocate()
         bassChannelStates.deallocate()
+        outputLimiterState.deallocate()
     }
 
     func render(input: UnsafePointer<AudioBufferList>, output: UnsafeMutablePointer<AudioBufferList>) {
@@ -438,7 +453,9 @@ private final class RenderState: @unchecked Sendable {
             cachedBassAmount: cachedBassAmount,
             cachedBassCoeffs: cachedBassCoeffs,
             bassChannelStates: bassChannelStates,
-            bassChannelCount: bassChannelCount
+            bassChannelCount: bassChannelCount,
+            limiterConfig: outputLimiterConfig,
+            limiterState: outputLimiterState
         )
 
         if sawAudio {
@@ -467,6 +484,7 @@ private final class RenderState: @unchecked Sendable {
 
 private final class DeviceAggregate {
     let outputUID: String
+    let sampleRate: Double
     private(set) var specs: [TapSpec]
     private let aggregateID: AudioObjectID
     private let ioProcID: AudioDeviceIOProcID
@@ -477,6 +495,7 @@ private final class DeviceAggregate {
 
     private init(
         outputUID: String,
+        sampleRate: Double,
         specs: [TapSpec],
         aggregateID: AudioObjectID,
         ioProcID: AudioDeviceIOProcID,
@@ -485,6 +504,7 @@ private final class DeviceAggregate {
         renderState: RenderState
     ) {
         self.outputUID = outputUID
+        self.sampleRate = sampleRate
         self.specs = specs
         self.aggregateID = aggregateID
         self.ioProcID = ioProcID
@@ -496,6 +516,14 @@ private final class DeviceAggregate {
         }
         self.keysToIndex = map
         self.renderState = renderState
+    }
+
+    func liveSampleRate() -> Double {
+        if let deviceID = DeviceController.deviceID(forUID: outputUID),
+           let rate = DeviceController.nominalSampleRate(of: deviceID) {
+            return rate
+        }
+        return AudioObjectHelper.value(aggregateID, kAudioDevicePropertyNominalSampleRate, default: Float64(sampleRate)) ?? sampleRate
     }
 
     static func build(
@@ -619,12 +647,14 @@ private final class DeviceAggregate {
         }
 
         let sampleRate = AudioObjectHelper.value(deviceID, kAudioDevicePropertyNominalSampleRate, default: Float64(48000)) ?? 48000
-        let outputChannels = max(2, AudioObjectHelper.channelCount(deviceID, scope: kAudioObjectPropertyScopeOutput))
+        let actualOutputBuffers = AudioObjectHelper.bufferChannelCounts(deviceID, scope: kAudioObjectPropertyScopeOutput)
+        let outputChannels = max(2, actualOutputBuffers.reduce(0, +))
         let targets = createdSpecs.map { $0.linearGain }
         let starts = createdSpecs.map { initialGains[$0.key] ?? $0.linearGain }
         let state = RenderState(
             slicesArray: slices,
             actualInputBufferCount: actualInputChannels.count,
+            actualOutputBufferCount: actualOutputBuffers.count,
             outputChannelCount: outputChannels,
             initialTargetGains: targets,
             initialCurrentGains: starts,
@@ -656,6 +686,7 @@ private final class DeviceAggregate {
         log.info("mixing \(createdSpecs.count, privacy: .public) tap(s) on \(outputUID, privacy: .public) at \(sampleRate, privacy: .public) Hz (bass=\(initialBassAmount, privacy: .public))")
         return DeviceAggregate(
             outputUID: outputUID,
+            sampleRate: sampleRate,
             specs: createdSpecs,
             aggregateID: deviceID,
             ioProcID: procID,

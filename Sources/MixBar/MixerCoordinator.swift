@@ -26,6 +26,7 @@ final class MixerCoordinator: ObservableObject {
     private var externalWatchers = 0
     private var systemTokens: [ListenerToken] = []
     private var deviceTokens: [ListenerToken] = []
+    private var secondaryRateTokens: [String: ListenerToken] = [:]
     private var pollTimer: Timer?
     private var pollIntervalCurrent: TimeInterval?
     private var meterTimer: Timer?
@@ -84,6 +85,7 @@ final class MixerCoordinator: ObservableObject {
         unitySettleWork?.cancel()
         systemTokens.removeAll()
         deviceTokens.removeAll()
+        secondaryRateTokens.removeAll()
         engine.teardownAll()
     }
 
@@ -544,6 +546,27 @@ final class MixerCoordinator: ObservableObject {
         let allowed = engine.apply(desired, globalBassOutputUID: globalBassUID, bassLevelsByOutput: bassLevels)
         if !allowed {
             permissionStatus = .missingUsageDescription
+        }
+        updateSecondaryRateListeners(for: desired)
+    }
+
+    private func updateSecondaryRateListeners(for desired: [TapSpec]) {
+        var secondaryUIDs = Set(desired.map(\.targetOutputUID))
+        if let currentUID = currentOutputUID {
+            secondaryUIDs.remove(currentUID)
+        }
+        for uid in Array(secondaryRateTokens.keys) where !secondaryUIDs.contains(uid) {
+            secondaryRateTokens.removeValue(forKey: uid)
+        }
+        for uid in secondaryUIDs where secondaryRateTokens[uid] == nil {
+            guard let device = outputs.first(where: { $0.uid == uid }) else { continue }
+            if let token = DeviceController.watchSampleRate(device.id, onChange: { [weak self] in
+                Task { @MainActor in
+                    self?.scheduleCoalescedRebuild(after: 0.15)
+                }
+            }) {
+                secondaryRateTokens[uid] = token
+            }
         }
     }
 

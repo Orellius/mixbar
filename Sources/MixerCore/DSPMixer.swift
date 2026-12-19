@@ -60,7 +60,9 @@ public enum DSPMixer {
         cachedBassAmount: UnsafeMutablePointer<Float>? = nil,
         cachedBassCoeffs: UnsafeMutablePointer<BiquadCoefficients>? = nil,
         bassChannelStates: UnsafeMutablePointer<BiquadChannelState>? = nil,
-        bassChannelCount: Int = 0
+        bassChannelCount: Int = 0,
+        limiterConfig: OutputLimiterConfig? = nil,
+        limiterState: UnsafeMutablePointer<OutputLimiterState>? = nil
     ) -> Bool {
         // 1. Clear every output buffer completely.
         var maxOutputFrames = 0
@@ -215,7 +217,16 @@ public enum DSPMixer {
             )
         }
 
-        // 4. Soft-limit summed output samples to prevent digital clipping.
+        // 4. Optional stereo-linked feedforward peak limiter to prevent bass-boost distortion.
+        if let limiterConfig, let limiterState {
+            OutputLimiter.processOutputs(
+                outputs: outputs,
+                config: limiterConfig,
+                state: &limiterState.pointee
+            )
+        }
+
+        // 5. Safety soft-limit ceiling for sub-millisecond attack transients and non-finite guards.
         for outIdx in 0..<outputs.count {
             let outBuf = outputs[outIdx]
             let sampleCount = outBuf.frameCount * outBuf.channelCount
@@ -247,7 +258,9 @@ public enum DSPMixer {
         cachedBassAmount: UnsafeMutablePointer<Float>? = nil,
         cachedBassCoeffs: UnsafeMutablePointer<BiquadCoefficients>? = nil,
         bassChannelStates: UnsafeMutablePointer<BiquadChannelState>? = nil,
-        bassChannelCount: Int = 0
+        bassChannelCount: Int = 0,
+        limiterConfig: OutputLimiterConfig? = nil,
+        limiterState: UnsafeMutablePointer<OutputLimiterState>? = nil
     ) -> Bool {
         inputs.withUnsafeBufferPointer { inPtr in
             outputs.withUnsafeBufferPointer { outPtr in
@@ -269,7 +282,9 @@ public enum DSPMixer {
                             cachedBassAmount: cachedBassAmount,
                             cachedBassCoeffs: cachedBassCoeffs,
                             bassChannelStates: bassChannelStates,
-                            bassChannelCount: bassChannelCount
+                            bassChannelCount: bassChannelCount,
+                            limiterConfig: limiterConfig,
+                            limiterState: limiterState
                         )
                     }
                 }

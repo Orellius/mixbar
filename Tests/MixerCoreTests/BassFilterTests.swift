@@ -6,7 +6,7 @@ import Testing
 struct BassFilterTests {
     private static let sampleRate = 48_000.0
 
-    private static func makeSine(freq: Double, frames: Int, amplitude: Float = 0.25) -> [Float] {
+    private static func makeSine(freq: Double, frames: Int, amplitude: Float = 0.25, sampleRate: Double = sampleRate) -> [Float] {
         var data = [Float](repeating: 0, count: frames * 2)
         for i in 0..<frames {
             let v = amplitude * Float(sin(2.0 * Double.pi * freq * Double(i) / sampleRate))
@@ -26,6 +26,27 @@ struct BassFilterTests {
             count += 1
         }
         return count > 0 ? sqrt(sumSq / Double(count)) : 0
+    }
+
+    private static func measureTHDPercent(interleaved: [Float], startFrame: Int, frameCount: Int, cycles: Int, channel: Int = 0) -> Double {
+        var harmonics: [Double] = []
+        let nDouble = Double(frameCount)
+        for k in 1...14 {
+            let bin = Double(k * cycles)
+            var re = 0.0
+            var im = 0.0
+            for n in 0..<frameCount {
+                let sample = Double(interleaved[(startFrame + n) * 2 + channel])
+                let angle = 2.0 * Double.pi * bin * Double(n) / nDouble
+                re += sample * cos(angle)
+                im -= sample * sin(angle)
+            }
+            harmonics.append(hypot(re, im) * 2.0 / nDouble)
+        }
+        let fundamental = harmonics[0]
+        guard fundamental > 1e-12 else { return 0 }
+        let sumSq = harmonics.dropFirst().reduce(0.0) { $0 + $1 * $1 }
+        return 100.0 * sqrt(sumSq) / fundamental
     }
 
     @Test("Amount 0% produces bit-exact bypass")
@@ -58,10 +79,10 @@ struct BassFilterTests {
         #expect(buffer == original)
     }
 
-    @Test("100% Bass Boost boosts 50 Hz by >= 7.5 dB while leaving 4 kHz near -2 dB pre-trim")
+    @Test("100% Bass Boost with S=1.0 and 0 dB pre-trim shapes 50/95/190/4000 Hz cleanly")
     func frequencyResponse() {
         let frames = 16_384
-        let config = BassFilterConfig(sampleRate: Self.sampleRate, cutoffHz: 95.0, slope: 0.75, maxBoostDB: 12.0, maxPreTrimDB: 2.0)
+        let config = BassFilterConfig(sampleRate: Self.sampleRate)
 
         func process(freq: Double) -> (inRMS: Double, outRMS: Double) {
             let input = Self.makeSine(freq: freq, frames: frames, amplitude: 0.2)
@@ -91,13 +112,28 @@ struct BassFilterTests {
             return (Self.rms(input, startFrame: frames / 2), Self.rms(output, startFrame: frames / 2))
         }
 
-        let low = process(freq: 50.0)
-        let lowGainDB = 20.0 * log10(low.outRMS / low.inRMS)
-        #expect(lowGainDB >= 7.5 && lowGainDB <= 10.5)
+        let gain50 = 20.0 * log10(process(freq: 50.0).outRMS / process(freq: 50.0).inRMS)
+        #expect(gain50 >= 10.2 && gain50 <= 11.6)
 
-        let high = process(freq: 4000.0)
-        let highGainDB = 20.0 * log10(high.outRMS / high.inRMS)
-        #expect(abs(highGainDB - (-2.0)) <= 0.5)
+        let gain95 = 20.0 * log10(process(freq: 95.0).outRMS / process(freq: 95.0).inRMS)
+        #expect(gain95 >= 5.6 && gain95 <= 6.4)
+
+        let gain190 = 20.0 * log10(process(freq: 190.0).outRMS / process(freq: 190.0).inRMS)
+        #expect(gain190 >= 0.4 && gain190 <= 1.3)
+
+        let gain4k = 20.0 * log10(process(freq: 4000.0).outRMS / process(freq: 4000.0).inRMS)
+        #expect(abs(gain4k) <= 0.1)
+    }
+
+    @Test("Double precision keeps 192 kHz DC low-shelf error under 0.01 dB")
+    func highSampleRatePrecision() {
+        for rate in [48_000.0, 96_000.0, 192_000.0] {
+            let config = BassFilterConfig(sampleRate: rate, cutoffHz: 95.0, slope: 1.0, maxBoostDB: 12.0, maxPreTrimDB: 0.0)
+            let c = config.coefficients(forAmount: 1.0)
+            let dcGain = (c.b0 + c.b1 + c.b2) / (1.0 + c.a1 + c.a2)
+            let dcDB = 20.0 * log10(dcGain)
+            #expect(abs(dcDB - 12.0) < 0.01)
+        }
     }
 
     @Test("Rapid 0 -> 1 -> 0 sweeps stay finite and L/R states stay independent")
@@ -135,54 +171,163 @@ struct BassFilterTests {
                 }
             }
             #expect(data.allSatisfy { $0.isFinite })
-            // Right channel must stay strictly silent.
             for f in 0..<frames {
                 #expect(data[f * 2 + 1] == 0)
             }
         }
     }
 
-    @Test("Full-scale 50 Hz sine through DSPMixer with 100% Bass Boost stays soft-limited in [-1, 1]")
-    func fullScaleSoftLimited() {
-        let frames = 2048
+    @Test("Per-sample coefficient interpolation prevents chunk-step discontinuities during fast 0->1 sweep")
+    func smoothSweepNoZipperDiscontinuity() {
+        let frames = 4096
+        let config = BassFilterConfig(sampleRate: Self.sampleRate)
+        var buffer = Self.makeSine(freq: 100.0, frames: frames, amplitude: 0.4)
+        var cur: Float = 0.0
+        var cached: Float = 0.0
+        var coeffs = BiquadCoefficients.identity
+        var states = [BiquadChannelState(), BiquadChannelState()]
+
+        buffer.withUnsafeMutableBufferPointer { bufPtr in
+            states.withUnsafeMutableBufferPointer { statePtr in
+                let views = [AudioBufferView(data: bufPtr.baseAddress!, channelCount: 2, frameCount: frames)]
+                views.withUnsafeBufferPointer { outPtr in
+                    BassFilter.processOutputs(
+                        outputs: outPtr,
+                        config: config,
+                        targetAmount: 1.0,
+                        currentAmount: &cur,
+                        cachedAmount: &cached,
+                        cachedCoefficients: &coeffs,
+                        channelStates: statePtr.baseAddress!,
+                        maxChannelStates: 2
+                    )
+                }
+            }
+        }
+
+        #expect(buffer.allSatisfy { $0.isFinite })
+        let blockSize = 24 // 0.5 ms at 48 kHz
+        var maxBoundary = 0.0
+        var maxInterior = 0.0
+        for n in 2..<frames {
+            let y0 = Double(buffer[(n - 2) * 2])
+            let y1 = Double(buffer[(n - 1) * 2])
+            let y2 = Double(buffer[n * 2])
+            let d2 = abs(y2 - 2.0 * y1 + y0)
+            if n % blockSize == 0 {
+                if d2 > maxBoundary { maxBoundary = d2 }
+            } else {
+                if d2 > maxInterior { maxInterior = d2 }
+            }
+        }
+        #expect(maxInterior > 0)
+        #expect(maxBoundary < maxInterior * 2.5)
+    }
+
+    @Test("Feedforward peak limiter holds +10 dB 50 Hz bass boost under 2% THD and within [-1, 1]")
+    func fullScaleLimiterTHD() {
+        let frames = 28_800 // 0.6s at 48 kHz
         var inData = Self.makeSine(freq: 50.0, frames: frames, amplitude: 1.0)
         var outData = [Float](repeating: 0, count: frames * 2)
         var currentGains: [Float] = [1.0]
         var peaks: [Float] = [0.0]
         let slice = TapStreamSlice(tapIndex: 0, bufferStart: 0, bufferCount: 1, isNonInterleaved: false, channels: 2)
-        let config = BassFilterConfig(sampleRate: Self.sampleRate)
+        let bassConfig = BassFilterConfig(sampleRate: Self.sampleRate)
         var curBass: Float = 1.0
         var cacheBass: Float = 1.0
-        var cacheCoeffs = config.coefficients(forAmount: 1.0)
+        var cacheCoeffs = bassConfig.coefficients(forAmount: 1.0)
         var states = [BiquadChannelState(), BiquadChannelState()]
+        let limiterConfig = OutputLimiterConfig(sampleRate: Self.sampleRate)
+        var limiterState = OutputLimiterState()
 
         inData.withUnsafeMutableBufferPointer { inPtr in
             outData.withUnsafeMutableBufferPointer { outPtr in
                 currentGains.withUnsafeMutableBufferPointer { gPtr in
                     peaks.withUnsafeMutableBufferPointer { pPtr in
                         states.withUnsafeMutableBufferPointer { sPtr in
-                            _ = DSPMixer.mix(
-                                inputs: [AudioBufferView(data: inPtr.baseAddress!, channelCount: 2, frameCount: frames)],
-                                outputs: [AudioBufferView(data: outPtr.baseAddress!, channelCount: 2, frameCount: frames)],
-                                slices: [slice],
-                                currentGains: gPtr.baseAddress!,
-                                targetGains: [1.0],
-                                peaks: pPtr.baseAddress!,
-                                rampFrames: 1,
-                                bassConfig: config,
-                                targetBassAmount: 1.0,
-                                currentBassAmount: &curBass,
-                                cachedBassAmount: &cacheBass,
-                                cachedBassCoeffs: &cacheCoeffs,
-                                bassChannelStates: sPtr.baseAddress!,
-                                bassChannelCount: 2
-                            )
+                            withUnsafeMutablePointer(to: &limiterState) { limPtr in
+                                _ = DSPMixer.mix(
+                                    inputs: [AudioBufferView(data: inPtr.baseAddress!, channelCount: 2, frameCount: frames)],
+                                    outputs: [AudioBufferView(data: outPtr.baseAddress!, channelCount: 2, frameCount: frames)],
+                                    slices: [slice],
+                                    currentGains: gPtr.baseAddress!,
+                                    targetGains: [1.0],
+                                    peaks: pPtr.baseAddress!,
+                                    rampFrames: 1,
+                                    bassConfig: bassConfig,
+                                    targetBassAmount: 1.0,
+                                    currentBassAmount: &curBass,
+                                    cachedBassAmount: &cacheBass,
+                                    cachedBassCoeffs: &cacheCoeffs,
+                                    bassChannelStates: sPtr.baseAddress!,
+                                    bassChannelCount: 2,
+                                    limiterConfig: limiterConfig,
+                                    limiterState: limPtr
+                                )
+                            }
                         }
                     }
                 }
             }
         }
         #expect(outData.allSatisfy { $0.isFinite && $0 >= -1.0 && $0 <= 1.0 })
+
+        // Measure steady-state THD over the last 10 cycles of 50 Hz (9600 frames at 48 kHz).
+        let cycles = 10
+        let windowFrames = 960 * cycles
+        let thd = Self.measureTHDPercent(
+            interleaved: outData,
+            startFrame: frames - windowFrames,
+            frameCount: windowFrames,
+            cycles: cycles
+        )
+        #expect(thd < 2.0)
+    }
+
+    @Test("Stereo-linked limiter preserves L/R balance on asymmetric peak")
+    func stereoLinkedLimiterBalance() {
+        let frames = 2048
+        var buffer = [Float](repeating: 0, count: frames * 2)
+        for i in 0..<frames {
+            let s = Float(sin(2.0 * Double.pi * 100.0 * Double(i) / Self.sampleRate))
+            buffer[i * 2] = 2.0 * s
+            buffer[i * 2 + 1] = 0.5 * s
+        }
+        let config = OutputLimiterConfig(sampleRate: Self.sampleRate)
+        var state = OutputLimiterState()
+
+        buffer.withUnsafeMutableBufferPointer { bufPtr in
+            let views = [AudioBufferView(data: bufPtr.baseAddress!, channelCount: 2, frameCount: frames)]
+            views.withUnsafeBufferPointer { outPtr in
+                OutputLimiter.processOutputs(outputs: outPtr, config: config, state: &state)
+            }
+        }
+
+        let rmsL = Self.rms(buffer, startFrame: frames / 2, channel: 0)
+        let rmsR = Self.rms(buffer, startFrame: frames / 2, channel: 1)
+        #expect(rmsR > 0)
+        #expect(abs((rmsL / rmsR) - 4.0) < 0.04)
+        // Steady-state samples after the 0.3-0.4 ms attack window stay strictly within [-1, 1];
+        // DSPMixer applies VolumeCurve.softLimit right after OutputLimiter for initial attack transients.
+        let steadyStart = (frames / 2) * 2
+        #expect(buffer.allSatisfy { $0.isFinite })
+        #expect(buffer[steadyStart...].allSatisfy { abs($0) <= 1.0 })
+    }
+
+    @Test("Limiter leaves audio below threshold bit-exact")
+    func limiterTransparentBelowThreshold() {
+        let original = Self.makeSine(freq: 100.0, frames: 1024, amplitude: 0.5)
+        var buffer = original
+        let config = OutputLimiterConfig(sampleRate: Self.sampleRate)
+        var state = OutputLimiterState()
+
+        buffer.withUnsafeMutableBufferPointer { bufPtr in
+            let views = [AudioBufferView(data: bufPtr.baseAddress!, channelCount: 2, frameCount: 1024)]
+            views.withUnsafeBufferPointer { outPtr in
+                OutputLimiter.processOutputs(outputs: outPtr, config: config, state: &state)
+            }
+        }
+        #expect(buffer == original)
     }
 
     @Test("LevelStore persists bass boost per device and evicts zero values")
