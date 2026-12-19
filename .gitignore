@@ -25,3 +25,9 @@ secrets.yml
 /internal/
 /notes/
 /checkpoints/
+
+# SwiftPM / macOS bundles
+/.build/
+/MixBar.app/
+/.swiftpm/
+*.dSYM/
