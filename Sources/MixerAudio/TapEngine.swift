@@ -1,4 +1,5 @@
 import CoreAudio
+import CoreGraphics
 import Foundation
 import MixerCore
 import OSLog
@@ -38,6 +39,14 @@ public final class TapEngine {
 
     public func resetPermissionProbe() {
         rawSawAudio.pointee.store(false, ordering: .relaxed)
+    }
+
+    /// Non-prompting TCC preflight for Screen & System Audio Recording permission.
+    /// When `true`, macOS has explicitly granted capture permission so silent idle apps
+    /// (e.g. games/browsers holding an open zero-filled output stream) must not trigger
+    /// the silent-tap teardown watchdog.
+    public static func hasScreenCapturePermission() -> Bool {
+        CGPreflightScreenCaptureAccess()
     }
 
     /// Verifies that both the current bundle and any enclosing host `.app` bundle declare a
@@ -153,11 +162,6 @@ public final class TapEngine {
             return false
         }
 
-        let wasEmpty = aggregates.isEmpty
-        if wasEmpty {
-            rawSawAudio.pointee.store(false, ordering: .relaxed)
-        }
-
         let desiredByOutput = Dictionary(grouping: combinedSpecs, by: \.targetOutputUID)
 
         // 1. Tear down aggregates whose output UIDs are no longer needed.
@@ -262,7 +266,6 @@ public final class TapEngine {
         }
         aggregates.removeAll()
         activeSpecs = []
-        rawSawAudio.pointee.store(false, ordering: .relaxed)
     }
 }
 

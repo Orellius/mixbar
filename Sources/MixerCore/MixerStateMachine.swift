@@ -313,6 +313,7 @@ public enum MixerReducer {
         hostPlistValid: Bool,
         activeTapsCount: Int,
         sessionSawAudio: Bool,
+        screenCaptureGranted: Bool = false,
         anyTappedAppPlayingWithPositiveGain: Bool,
         silentElapsed: TimeInterval,
         threshold: TimeInterval = 2.0
@@ -323,7 +324,7 @@ public enum MixerReducer {
         if activeTapsCount == 0 {
             return .allow
         }
-        if sessionSawAudio {
+        if sessionSawAudio || screenCaptureGranted {
             return .keepChecking(.granted)
         }
         if anyTappedAppPlayingWithPositiveGain && silentElapsed >= threshold {

@@ -124,6 +124,32 @@ struct MixerStateMachineTests {
         )
     }
 
+    @Test("Watchdog never tears down silent apps when Screen & System Audio Recording is already granted")
+    func watchdogSkipsSilentTeardownWhenGranted() {
+        #expect(
+            MixerReducer.evaluateWatchdog(
+                hostPlistValid: true,
+                activeTapsCount: 1,
+                sessionSawAudio: false,
+                screenCaptureGranted: true,
+                anyTappedAppPlayingWithPositiveGain: true,
+                silentElapsed: 60.0,
+                threshold: 8.0
+            ) == .keepChecking(.granted)
+        )
+        #expect(
+            MixerReducer.evaluateWatchdog(
+                hostPlistValid: false,
+                activeTapsCount: 1,
+                sessionSawAudio: false,
+                screenCaptureGranted: true,
+                anyTappedAppPlayingWithPositiveGain: true,
+                silentElapsed: 0.0,
+                threshold: 8.0
+            ) == .teardown(.missingUsageDescription)
+        )
+    }
+
     @Test("Selecting current default output clears explicit targetOutputUID")
     func setTargetOutputNormalizesDefault() {
         let store = LevelStore(backing: InMemoryBackingStore())

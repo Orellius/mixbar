@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.3 - 2026-12-19
+
+- Fixed false-positive "System Audio Permission Blocked" teardown when macOS TCC has already granted access and an app (e.g. a game or browser) holds an open zero-filled output stream: added non-prompting `CGPreflightScreenCaptureAccess()` check in `TapEngine.hasScreenCapturePermission()` and `MixerReducer.evaluateWatchdog`.
+- Latched `rawSawAudio` for the process lifetime across tap rebuilds and teardowns (cleared only on explicit `resetPermissionProbe()`), preventing false positives after idle/reset cycles.
+- Raised the fallback silence threshold for unverified audio-only permission launches from `3.5s` to `8.0s`.
+
 ## 1.2.2 - 2026-12-19
 
 - Guarded `MixerCoordinator.updateSecondaryRateListeners` against duplicate CoreAudio device UIDs with `Dictionary(_:uniquingKeysWith:)` and cleared `secondaryRateTokens` immediately on `engine.teardownAll()` in `tickWatchdog`, `resetApps`, and `resetAll`.

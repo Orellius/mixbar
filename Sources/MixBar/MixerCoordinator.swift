@@ -220,7 +220,8 @@ final class MixerCoordinator: ObservableObject {
             clearPeaksIfNeeded()
         }
 
-        let needWatchdog = engine.isRunning && !engine.sessionSawAudio
+        let confirmedGranted = engine.sessionSawAudio || TapEngine.hasScreenCapturePermission()
+        let needWatchdog = engine.isRunning && !confirmedGranted
         if needWatchdog && watchdogTimer == nil {
             watchdogTimer = makeCommonTimer(interval: 0.5) { [weak self] in
                 self?.tickWatchdog()
@@ -228,11 +229,11 @@ final class MixerCoordinator: ObservableObject {
         } else if !needWatchdog && watchdogTimer != nil {
             watchdogTimer?.invalidate()
             watchdogTimer = nil
-            if engine.sessionSawAudio {
-                silentSinceUptime = nil
-                if permissionStatus != .granted {
-                    permissionStatus = .granted
-                }
+        }
+        if engine.isRunning && confirmedGranted {
+            silentSinceUptime = nil
+            if permissionStatus != .granted {
+                permissionStatus = .granted
             }
         }
     }
@@ -282,9 +283,10 @@ final class MixerCoordinator: ObservableObject {
             hostPlistValid: hostValid,
             activeTapsCount: activeTaps,
             sessionSawAudio: engine.sessionSawAudio,
+            screenCaptureGranted: TapEngine.hasScreenCapturePermission(),
             anyTappedAppPlayingWithPositiveGain: anyPlaying,
             silentElapsed: elapsed,
-            threshold: 3.5
+            threshold: 8.0
         )
         switch decision {
         case .allow:
