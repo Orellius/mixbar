@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1 - 2026-12-19
+
+- Aligned `DeviceAggregate.sampleRate` initialization in `TapEngine.build` with `liveSampleRate()` (preferring the physical `outputUID` device nominal sample rate) to prevent false `.rebuildNeeded` loops on virtual devices.
+- Updated `MixerCoordinator.updateSecondaryRateListeners` to bind to active `engine.currentSpecs`, clear listeners when engine apply fails, and track `(AudioObjectID, ListenerToken)` per UID so reconnected devices with new object IDs re-register cleanly.
+- Hardened `BassFilter.processOutputs` to advance `logicalCh` before the `frameCount > frameOffset` guard (preserving channel state indices on mismatched buffer lengths) and to update `cachedAmount` only when `endCoeffs` is recomputed.
+
 ## 1.2.0 - 2026-12-19
 
 - Upgraded **Bass Boost** low-shelf biquad (`BassFilter`) to `Double`-precision TDF-II with `S = 1.0` steepest monotonic slope (cutting `190 Hz` bleed roughly in half while strengthening `50 Hz`), `0 dB` pre-trim, `exp2` coefficient math, sample-rate-normalized exponential one-pole smoothing (`25 ms` tau), and per-sample linear coefficient interpolation to eliminate chunk-boundary zipper noise.

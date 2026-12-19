@@ -161,8 +161,9 @@ public enum BassFilter {
             }
 
             let startCoeffs = cachedCoefficients
+            let recomputed = abs(nextAmount - cachedAmount) > 1e-6
             let endCoeffs: BiquadCoefficients
-            if abs(nextAmount - cachedAmount) > 1e-6 {
+            if recomputed {
                 endCoeffs = config.coefficients(forAmount: nextAmount)
             } else {
                 endCoeffs = startCoeffs
@@ -182,8 +183,10 @@ public enum BassFilter {
             var logicalCh = 0
             for outIdx in 0..<outputs.count {
                 let buf = outputs[outIdx]
-                guard buf.channelCount > 0, buf.frameCount > frameOffset else { continue }
                 let channels = buf.channelCount
+                guard channels > 0 else { continue }
+                defer { logicalCh += channels }
+                guard buf.frameCount > frameOffset else { continue }
                 let bufEnd = min(chunkEnd, buf.frameCount)
                 let ptr = buf.data
 
@@ -244,12 +247,13 @@ public enum BassFilter {
                     channelStates[stateIdx].z1 = flushDenormalDouble(z1)
                     channelStates[stateIdx].z2 = flushDenormalDouble(z2)
                 }
-                logicalCh += channels
             }
 
             currentAmount = nextAmount
-            cachedAmount = nextAmount
-            cachedCoefficients = endCoeffs
+            if recomputed {
+                cachedAmount = nextAmount
+                cachedCoefficients = endCoeffs
+            }
             frameOffset = chunkEnd
         }
 

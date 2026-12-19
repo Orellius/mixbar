@@ -330,6 +330,70 @@ struct BassFilterTests {
         #expect(buffer == original)
     }
 
+    @Test("Mismatched output buffer frame counts preserve channel state indices")
+    func mismatchedBufferFrameCountsKeepStateIndices() {
+        let config = BassFilterConfig(sampleRate: Self.sampleRate)
+        var buf0 = [Float](repeating: 0.25, count: 24)
+        var buf1 = [Float](repeating: 0.5, count: 64)
+        var cur: Float = 1.0
+        var cached: Float = 1.0
+        var coeffs = config.coefficients(forAmount: 1.0)
+        var states = [BiquadChannelState(), BiquadChannelState()]
+
+        // Reference run for buf1 alone in slot 0 to capture expected final state.
+        var refBuf = [Float](repeating: 0.5, count: 64)
+        var refCur: Float = 1.0
+        var refCached: Float = 1.0
+        var refCoeffs = coeffs
+        var refStates = [BiquadChannelState()]
+        refBuf.withUnsafeMutableBufferPointer { refPtr in
+            refStates.withUnsafeMutableBufferPointer { rsPtr in
+                let views = [AudioBufferView(data: refPtr.baseAddress!, channelCount: 1, frameCount: 64)]
+                views.withUnsafeBufferPointer { outPtr in
+                    BassFilter.processOutputs(
+                        outputs: outPtr,
+                        config: config,
+                        targetAmount: 1.0,
+                        currentAmount: &refCur,
+                        cachedAmount: &refCached,
+                        cachedCoefficients: &refCoeffs,
+                        channelStates: rsPtr.baseAddress!,
+                        maxChannelStates: 1
+                    )
+                }
+            }
+        }
+
+        buf0.withUnsafeMutableBufferPointer { p0 in
+            buf1.withUnsafeMutableBufferPointer { p1 in
+                states.withUnsafeMutableBufferPointer { sPtr in
+                    let views = [
+                        AudioBufferView(data: p0.baseAddress!, channelCount: 1, frameCount: 24),
+                        AudioBufferView(data: p1.baseAddress!, channelCount: 1, frameCount: 64)
+                    ]
+                    views.withUnsafeBufferPointer { outPtr in
+                        BassFilter.processOutputs(
+                            outputs: outPtr,
+                            config: config,
+                            targetAmount: 1.0,
+                            currentAmount: &cur,
+                            cachedAmount: &cached,
+                            cachedCoefficients: &coeffs,
+                            channelStates: sPtr.baseAddress!,
+                            maxChannelStates: 2
+                        )
+                    }
+                }
+            }
+        }
+
+        // buf0 only spans the first 24-frame chunk; buf1 must keep writing exclusively to states[1].
+        #expect(states[1].z1 == refStates[0].z1)
+        #expect(states[1].z2 == refStates[0].z2)
+        #expect(states[0].z1 != states[1].z1)
+        #expect(buf1 == refBuf)
+    }
+
     @Test("LevelStore persists bass boost per device and evicts zero values")
     func storePersistenceAndEviction() {
         let store = LevelStore(backing: InMemoryBackingStore())
