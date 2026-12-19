@@ -153,7 +153,7 @@ public enum BassFilter {
             let chunkEnd = min(maxFrames, frameOffset + blockSize)
             let n = chunkEnd - frameOffset
 
-            // One-pole exponential smoothing normalized to sample rate (arxiv-audio-drc Eq. 9-10).
+            // One-pole exponential smoothing normalized to sample rate (arXiv:2411.04337 Eq. 9-10).
             let alpha = 1.0 - exp(-2.2 * Double(n) / (config.sampleRate * smoothingTauSeconds))
             var nextAmount = currentAmount + Float(alpha) * (safeTarget - currentAmount)
             if abs(safeTarget - nextAmount) <= 1e-5 {

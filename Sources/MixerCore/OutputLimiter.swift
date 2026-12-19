@@ -1,7 +1,7 @@
 import Foundation
 
 /// Configuration for the stereo-linked feedforward peak limiter modeled after
-/// `arxiv-audio-drc` (`p.2`, Eq. 1-11) in the pure-limiting regime (`p = 1`, `R -> inf`).
+/// arXiv:2411.04337 (`p.2`, Eq. 1-11) in the pure-limiting regime (`p = 1`, `R -> inf`).
 public struct OutputLimiterConfig: Sendable, Equatable {
     private static let log2Of10 = 3.32192809488736234787
 
